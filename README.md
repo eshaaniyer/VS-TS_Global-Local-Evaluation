@@ -16,6 +16,8 @@ Each notebook reproduces the analyses and statistics of one figure, from behavio
 | `dlc_monster.py`, `dlc_monster_mat.py` | Readers for DeepLabCut tracks and session event files |
 | `Lesion_Extent_3Sites.csv` | Histological ablation extent scores per animal |
 
+`SupplementaryFigure9.ipynb` and `SupplementaryFigure12-13.ipynb` run the same models as `Figure4.ipynb` and `Figure6.ipynb`; these models include both no-monster and monster sessions.
+
 Figure 7 is a schematic and Figure S1 is histology. Figures S7 and S10 plot the processed data and do not have a notebook here.
 
 ## Data
@@ -26,8 +28,8 @@ The TS dopamine ablation analysis (Figure S4) uses a previously published datase
 
 ## Requirements
 
-- Python 3.12 or later with `numpy`, `pandas`, `scipy`, `matplotlib`, `seaborn`, `rpy2`
-- R with `lme4`, `emmeans`, `performance`, `survival`, `survminer` (statistical models are run from the notebooks through `rpy2`)
+- Python 3.12 or later with `numpy`, `pandas`, `scipy`, `matplotlib`, `seaborn`, `h5py`, `opencv-python`, `imageio`, `rpy2`
+- R with `lme4`, `lmerTest`, `emmeans`, `performance`, `car`, `survival`, `coxme`, `ggplot2` (statistical models are run from the notebooks through `rpy2`)
 
 ## Usage
 
