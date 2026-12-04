@@ -1703,9 +1703,9 @@ def detect_turns(
 def getFullResidualTraceDF(
         Folder_Root = 'D:/Uchida Lab Dropbox/Eshaan Iyer',
         animal_list = ["Chester", "IG62", "IG64", "IG65", "EIVSTS1", "EIVSTS4", "EIVSTS5", "Bumi", "Cosmo", "IG63", "IG67", "IG68", "Timmy", "Wanda"],
-        n_bases=40,
-        t_win=(-2,2),
-        event_names=('DoorOpen', 'ArenaEntrance', 'MonsterCharge', 'RewardDelivered', 'ShelterEntrance')):
+        n_bases=20,
+        t_win=(0,2),
+        event_names=('RewardDelivered',)):
     """Full-session trace per animal x session x site, as getFullTraceDF returns it,
     with Z replaced by the residual after removing the event kernels.
     The original z-score is kept as Z_raw."""
@@ -1739,9 +1739,9 @@ def getFullResidualTraceDF(
 def getResidualTrialDF(
         Folder_Root = 'D:/Uchida Lab Dropbox/Eshaan Iyer', 
         animal_list = ["Chester", "IG62", "IG64", "IG65", "EIVSTS1", "EIVSTS4", "EIVSTS5", "Bumi", "Cosmo", "IG63", "IG67", "IG68", "Timmy", "Wanda"],
-        n_bases=40,
-        t_win=(-2,2),
-        event_names=('DoorOpen', 'ArenaEntrance', 'MonsterCharge', 'RewardDelivered', 'ShelterEntrance')):
+        n_bases=20,
+        t_win=(0,2),
+        event_names=('RewardDelivered',)):
     
     session_list = ['Reward3', 'Monster_1']
     ref_sheet_folder = os.path.join(Folder_Root, 'Isobel_Melissa', 'Isobel_analysis')
@@ -1969,9 +1969,9 @@ def getResidualEventLockedDF(
         Folder_Root = 'D:/Uchida Lab Dropbox/Eshaan Iyer', 
         animal_list = ["Chester", "IG62", "IG64", "IG65", "EIVSTS1", "EIVSTS4", "EIVSTS5", "Bumi", "Cosmo", "IG63", "IG67", "IG68", "Timmy", "Wanda"],
         window  = 2, 
-        n_bases=40,
-        t_win=(-2,2),
-        event_names=('DoorOpen', 'ArenaEntrance', 'MonsterCharge', 'RewardDelivered', 'ShelterEntrance')):
+        n_bases=20,
+        t_win=(0,2),
+        event_names=( 'RewardDelivered', )):
     
     session_list = ['Reward3', 'Monster_1']
     ref_sheet_folder = os.path.join(Folder_Root, 'Isobel_Melissa', 'Isobel_analysis')
@@ -2092,6 +2092,112 @@ def getResidualEventLockedDF(
     #pivotmdf = masterdf.pivot_table(index=['Animal', 'Session', 'Trial','Event','Time'],columns='Region', values='ZScore').reset_index()
 
     return masterdf#, pivotmdf
+
+def circular_shift_perm_test(
+    df,
+    event_cols=("DoorOpen","ArenaEntrance","RewardDelivered","ShelterEntrance"),
+    group_cols=("Animal","Session"),
+    time_col="Time",
+    signal_col="Z",
+    post_window=(0.0, 1.0),
+    min_shift_sec=2.1,
+    n_perm=2000,
+    random_state=123
+):
+    rng = np.random.default_rng(random_state)
+
+    need_cols = list(group_cols) + [time_col, signal_col] + list(event_cols)
+    df = df.loc[:, [c for c in need_cols if c in df.columns]].copy()
+
+    results = []
+    for (gvals), gdf in df.groupby(list(group_cols), sort=False, observed=True):
+        gdf = gdf.sort_values(time_col).reset_index(drop=True)
+
+        t = gdf[time_col].to_numpy()
+        z = gdf[signal_col].to_numpy()
+
+        if len(t) < 3:
+            continue
+        dt = float(np.median(np.diff(t)))
+        if not np.isfinite(dt) or dt <= 0:
+            continue
+        t0, t1 = float(t[0]), float(t[-1])
+        session_len = t1 - t0
+        if session_len <= min_shift_sec * 2:
+            continue
+        pw0, pw1 = post_window
+
+        for ev in event_cols:
+            if ev not in gdf.columns:
+                continue
+
+            ev_idx = np.flatnonzero(gdf[ev].to_numpy() == 1)
+            if ev_idx.size == 0:
+                continue
+
+            peaks_obs = []
+            for idx in ev_idx:
+                t_ev = t[idx]
+                mask = (t >= t_ev + pw0) & (t < t_ev + pw1)
+                if not np.any(mask):
+                    continue
+                peaks_obs.append(np.max(z[mask]))
+
+            if len(peaks_obs) == 0:
+                continue
+
+            S_obs = float(np.mean(peaks_obs))
+
+            # build null by circularly shifting z
+            null_stats = np.empty(n_perm, dtype=float)
+            min_shift_steps = max(1, int(np.floor(min_shift_sec / dt)))
+            n = len(z)
+
+            lo, hi = min_shift_steps, max(min_shift_steps + 1, n - min_shift_steps)
+            if hi <= lo:
+                continue
+
+            for b in range(n_perm):
+                shift_steps = rng.integers(lo, hi)
+                z_perm = np.roll(z, shift_steps)  # circular shift
+
+                # recompute per-event peaks on shifted signal
+                peaks_perm = []
+                for idx in ev_idx:
+                    t_ev = t[idx]
+                    mask = (t >= t_ev + pw0) & (t < t_ev + pw1)
+                    if not np.any(mask):
+                        continue
+                    peaks_perm.append(np.max(z_perm[mask]))
+
+                if len(peaks_perm) == 0:
+                    null_stats[b] = np.nan
+                else:
+                    null_stats[b] = float(np.mean(peaks_perm))
+
+            null_stats = null_stats[np.isfinite(null_stats)]
+            if null_stats.size == 0:
+                continue
+            p = (1.0 + np.sum(null_stats >= S_obs)) / (1.0 + null_stats.size)
+
+            effect = S_obs - float(np.median(null_stats))
+
+            row = {
+                **{k: v for k, v in zip(group_cols, (gvals if isinstance(gvals, tuple) else (gvals,)))},
+                "EventType": ev,
+                "N_events": int(ev_idx.size),
+                "dt_sec": dt,
+                "Obs_mean_post_peak": S_obs,
+                "Null_median": float(np.median(null_stats)),
+                "Null_mean": float(np.mean(null_stats)),
+                "Null_sd": float(np.std(null_stats, ddof=1)),
+                "Effect_obs_minus_nullMedian": effect,
+                "p_one_sided": p,
+                "N_perm_used": int(null_stats.size),
+            }
+            results.append(row)
+
+    return pd.DataFrame(results)
 
 def savetraces():
     df = getFullTraceDF()
